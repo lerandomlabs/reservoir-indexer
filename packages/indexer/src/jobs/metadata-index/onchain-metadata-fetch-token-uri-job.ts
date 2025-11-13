@@ -126,7 +126,7 @@ export default class OnchainMetadataFetchTokenUriJob extends AbstractRabbitMqJob
               this.queueName,
               JSON.stringify({
                 topic: "tokenMetadataIndexing",
-                message: `No uri found. contract=${result.contract}, tokenId=${result.tokenId}, error=${result.error}, fallbackMetadataIndexingMethod=${config.fallbackMetadataIndexingMethod}`,
+                message: `No uri found. contract=${result.contract}, tokenId=${result.tokenId}, error=${result.error}, attempting contractURI fallback`,
                 contract: result.contract,
                 error: result.error,
                 reason: "No uri found",
@@ -136,12 +136,75 @@ export default class OnchainMetadataFetchTokenUriJob extends AbstractRabbitMqJob
               })
             );
 
-            if (result.error === "Unable to decode tokenURI from contract") {
-              fallbackTokens.push({
-                collection: result.contract,
-                contract: result.contract,
-                tokenId: result.tokenId,
-              });
+            try {
+              const [contractMetadata, contractError] =
+                await onchainMetadataProvider.getTokenMetadataFromContractURI(
+                  result.contract,
+                  result.tokenId
+                );
+
+              if (contractMetadata) {
+                logger.info(
+                  this.queueName,
+                  JSON.stringify({
+                    topic: "tokenMetadataIndexing",
+                    message: `contractURI fallback successful. contract=${result.contract}, tokenId=${result.tokenId}`,
+                    contract: result.contract,
+                    tokenId: result.tokenId,
+                    debugMetadataIndexingCollection:
+                      config.debugMetadataIndexingCollections.includes(result.contract),
+                  })
+                );
+
+                tokensToProcess.push({
+                  contract: result.contract,
+                  tokenId: result.tokenId,
+                  uri: `contractURI:${result.contract}`,
+                });
+              } else {
+                logger.info(
+                  this.queueName,
+                  JSON.stringify({
+                    topic: "tokenMetadataIndexing",
+                    message: `contractURI fallback failed. contract=${result.contract}, tokenId=${result.tokenId}, contractError=${contractError}, fallbackMetadataIndexingMethod=${config.fallbackMetadataIndexingMethod}`,
+                    contract: result.contract,
+                    tokenId: result.tokenId,
+                    contractError,
+                    debugMetadataIndexingCollection:
+                      config.debugMetadataIndexingCollections.includes(result.contract),
+                  })
+                );
+
+                if (result.error === "Unable to decode tokenURI from contract") {
+                  fallbackTokens.push({
+                    collection: result.contract,
+                    contract: result.contract,
+                    tokenId: result.tokenId,
+                  });
+                }
+              }
+            } catch (e) {
+              logger.warn(
+                this.queueName,
+                JSON.stringify({
+                  topic: "tokenMetadataIndexing",
+                  message: `contractURI fallback exception. contract=${result.contract}, tokenId=${result.tokenId}, error=${e}`,
+                  contract: result.contract,
+                  tokenId: result.tokenId,
+                  error: e,
+                  debugMetadataIndexingCollection: config.debugMetadataIndexingCollections.includes(
+                    result.contract
+                  ),
+                })
+              );
+
+              if (result.error === "Unable to decode tokenURI from contract") {
+                fallbackTokens.push({
+                  collection: result.contract,
+                  contract: result.contract,
+                  tokenId: result.tokenId,
+                });
+              }
             }
           }
         }

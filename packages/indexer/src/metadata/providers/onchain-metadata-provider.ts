@@ -744,6 +744,57 @@ export class OnchainMetadataProvider extends AbstractBaseMetadataProvider {
     }
   }
 
+  async getTokenMetadataFromContractURI(contract: string, tokenId: string) {
+    try {
+      const cacheKey = `contract-uri-metadata:${contract}`;
+      const cachedMetadata = await redis.get(cacheKey);
+
+      let contractMetadata;
+      if (cachedMetadata) {
+        contractMetadata = JSON.parse(cachedMetadata);
+      } else {
+        contractMetadata = await this.getContractURI(contract);
+
+        if (!contractMetadata) {
+          return [null, "Could not fetch contractURI"];
+        }
+
+        await redis.set(cacheKey, JSON.stringify(contractMetadata), "EX", 3600);
+      }
+
+      logger.log(
+        config.debugMetadataIndexingCollections.includes(contract) ? "info" : "debug",
+        "onchain-fetcher",
+        JSON.stringify({
+          topic: "tokenMetadataIndexing",
+          message: `getTokenMetadataFromContractURI. contract=${contract}, tokenId=${tokenId}`,
+          contract,
+          tokenId,
+          contractMetadata: JSON.stringify(contractMetadata),
+          debugMetadataIndexingCollection:
+            config.debugMetadataIndexingCollections.includes(contract),
+        })
+      );
+
+      return [contractMetadata, null];
+    } catch (error) {
+      logger.log(
+        config.debugMetadataIndexingCollections.includes(contract) ? "warn" : "debug",
+        "onchain-fetcher",
+        JSON.stringify({
+          topic: "tokenMetadataIndexing",
+          message: `getTokenMetadataFromContractURI error. contract=${contract}, tokenId=${tokenId}, error=${error}`,
+          contract,
+          tokenId,
+          error,
+          debugMetadataIndexingCollection: true,
+        })
+      );
+
+      return [null, (error as any).message || "Unknown error"];
+    }
+  }
+
   createBatch(encodedTokens: any) {
     return encodedTokens.map((token: any) => {
       return {
@@ -848,6 +899,10 @@ export class OnchainMetadataProvider extends AbstractBaseMetadataProvider {
   async getTokenMetadataFromURI(uri: string, contract: string, tokenId: string) {
     try {
       uri = uri.trim();
+
+      if (uri.startsWith("contractURI:")) {
+        return this.getTokenMetadataFromContractURI(contract, tokenId);
+      }
 
       if (hasCustomTokenUriMetadataHandler(contract)) {
         return customFetchTokenUriMetadata(
